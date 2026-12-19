@@ -46,8 +46,6 @@ interface ReservationGroup {
   status: Reservation['status']
 }
 
-const GROUPS_STORAGE_KEY = 'parque_neltume_reservation_groups_v1'
-
 function formatNowDateTime(): string {
   const now = new Date()
   const y = now.getFullYear()
@@ -58,25 +56,6 @@ function formatNowDateTime(): string {
   return `${y}-${m}-${d} ${hh}:${mm}`
 }
 
-function loadGroupMap(): Record<string, string> {
-  try {
-    const raw = localStorage.getItem(GROUPS_STORAGE_KEY)
-    if (!raw) return {}
-    const parsed = JSON.parse(raw)
-    return parsed && typeof parsed === 'object' ? parsed : {}
-  } catch {
-    return {}
-  }
-}
-
-function saveGroupMap(map: Record<string, string>) {
-  try {
-    localStorage.setItem(GROUPS_STORAGE_KEY, JSON.stringify(map))
-  } catch {
-    // Ignorar errores de almacenamiento local
-  }
-}
-
 // Límites fijos de paginación por formato de vista
 const LIST_ITEMS_PER_PAGE = 8
 const GRID_ITEMS_PER_PAGE = 4
@@ -84,7 +63,6 @@ const GRID_ITEMS_PER_PAGE = 4
 export default function App() {
   const [catalog, setCatalog] = useState<CatalogItem[]>([])
   const [reservations, setReservations] = useState<Reservation[]>([])
-  const [groupMap, setGroupMap] = useState<Record<string, string>>(() => loadGroupMap())
   const [activeFilter, setActiveFilter] = useState<FilterType>('todas')
   const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid')
   const [currentPage, setCurrentPage] = useState<number>(1)
@@ -262,16 +240,6 @@ export default function App() {
         createdList.push(created)
       }
 
-      if (createdList.length > 1) {
-        const batchGroupId = `grp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
-        const nextGroupMap = { ...groupMap }
-        for (const item of createdList) {
-          nextGroupMap[item.id] = batchGroupId
-        }
-        setGroupMap(nextGroupMap)
-        saveGroupMap(nextGroupMap)
-      }
-
       const next = [...createdList.reverse(), ...reservations]
       setReservations(next)
       saveLocalReservations(next)
@@ -292,8 +260,9 @@ export default function App() {
           'reservado'
         )
       }
-    } catch {
-      showToast('Error al guardar la reserva', 'error')
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Error al guardar la reserva'
+      showToast(msg, 'error')
     } finally {
       isSubmittingRef.current = false
       setIsSubmitting(false)
@@ -307,7 +276,9 @@ export default function App() {
     setBusyGroupIds((prev) => ({ ...prev, [group.groupId]: true }))
 
     try {
-      await Promise.all(group.entries.map((r) => updateReservationStatus(r.id, 'enUso')))
+      for (const entry of group.entries) {
+        await updateReservationStatus(entry.id, 'enUso')
+      }
       const targetIds = new Set(group.entries.map((r) => r.id))
       const next = reservations.map((r) =>
         targetIds.has(r.id) ? { ...r, status: 'enUso' as const } : r
@@ -321,8 +292,9 @@ export default function App() {
       } else {
         showToast(`Reserva (${group.entries.length} tipos de artículo) ahora en uso`, 'enUso')
       }
-    } catch {
-      showToast('Error al actualizar estado', 'error')
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Error al actualizar estado'
+      showToast(msg, 'error')
     } finally {
       busyGroupsRef.current.delete(group.groupId)
       setBusyGroupIds((prev) => {
@@ -340,24 +312,13 @@ export default function App() {
     setBusyGroupIds((prev) => ({ ...prev, [group.groupId]: true }))
 
     try {
-      await Promise.all(group.entries.map((r) => returnReservation(r.id)))
+      for (const entry of group.entries) {
+        await returnReservation(entry.id)
+      }
       const targetIds = new Set(group.entries.map((r) => r.id))
       const next = reservations.filter((r) => !targetIds.has(r.id))
       setReservations(next)
       saveLocalReservations(next)
-
-      const nextGroupMap = { ...groupMap }
-      let mapChanged = false
-      for (const id of targetIds) {
-        if (id in nextGroupMap) {
-          delete nextGroupMap[id]
-          mapChanged = true
-        }
-      }
-      if (mapChanged) {
-        setGroupMap(nextGroupMap)
-        saveGroupMap(nextGroupMap)
-      }
 
       if (group.entries.length === 1) {
         const only = group.entries[0]
@@ -369,8 +330,9 @@ export default function App() {
           'disponible'
         )
       }
-    } catch {
-      showToast('Error al devolver artículos', 'error')
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Error al devolver artículos'
+      showToast(msg, 'error')
     } finally {
       busyGroupsRef.current.delete(group.groupId)
       setBusyGroupIds((prev) => {
@@ -381,14 +343,30 @@ export default function App() {
     }
   }
 
-  // Agrupa en una sola tarjeta las reservas creadas juntas con más de un tipo de artículo
+  // Agrupa en una sola tarjeta las reservas hechas juntas usando los datos de Google Sheets
+  // (funciona igual en PC y en cualquier dispositivo móvil sin depender de localStorage)
   const groupedReservations: ReservationGroup[] = (() => {
     const groups: ReservationGroup[] = []
     const byKey = new Map<string, ReservationGroup>()
 
     for (const res of reservations) {
-      const mappedGroup = groupMap[res.id]
-      const key = mappedGroup ? `${mappedGroup}::${res.status}` : res.id
+      const reserveTime = (res.reserveTime || '').trim()
+      const owner = (res.owner || '').trim()
+      const user = (res.user || '').trim()
+      const start = (res.startTime || '').trim()
+      const end = (res.endTime || '').trim()
+
+      const key = reserveTime
+        ? [
+            reserveTime,
+            start,
+            end,
+            owner.toLowerCase(),
+            user.toLowerCase(),
+            res.status,
+          ].join('::')
+        : res.id
+
       const existing = byKey.get(key)
       if (existing) {
         existing.entries.push(res)
@@ -396,10 +374,10 @@ export default function App() {
         const group: ReservationGroup = {
           groupId: key,
           entries: [res],
-          startTime: res.startTime,
-          endTime: res.endTime,
-          owner: res.owner || '',
-          user: res.user || '',
+          startTime: start,
+          endTime: end,
+          owner,
+          user,
           status: res.status,
         }
         byKey.set(key, group)
