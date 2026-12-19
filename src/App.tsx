@@ -94,6 +94,12 @@ export default function App() {
   const [isReserveOpen, setIsReserveOpen] = useState(false)
   const [isSummaryOpen, setIsSummaryOpen] = useState(false)
 
+  // Bloqueos anti-spam para evitar clics repetidos mientras responde Google Sheets
+  const [isSubmitting, setIsSubmitting] = useState(false)
+  const isSubmittingRef = useRef(false)
+  const [busyGroupIds, setBusyGroupIds] = useState<Record<string, boolean>>({})
+  const busyGroupsRef = useRef<Set<string>>(new Set())
+
   // Campos del formulario de reserva (disposición en 2 pasos)
   const [rows, setRows] = useState<ReservationRow[]>([
     { rowId: 'row-1', itemId: '', qty: 1 },
@@ -193,6 +199,7 @@ export default function App() {
 
   async function handleReserve(e: FormEvent) {
     e.preventDefault()
+    if (isSubmittingRef.current) return
 
     if (!startTime || !endTime) {
       showToast('Selecciona hora de inicio y término', 'error')
@@ -232,6 +239,9 @@ export default function App() {
         return
       }
     }
+
+    isSubmittingRef.current = true
+    setIsSubmitting(true)
 
     try {
       const owner = manager.trim()
@@ -284,10 +294,18 @@ export default function App() {
       }
     } catch {
       showToast('Error al guardar la reserva', 'error')
+    } finally {
+      isSubmittingRef.current = false
+      setIsSubmitting(false)
     }
   }
 
   async function handleMarkGroupAsInUse(group: ReservationGroup) {
+    if (busyGroupsRef.current.has(group.groupId)) return
+
+    busyGroupsRef.current.add(group.groupId)
+    setBusyGroupIds((prev) => ({ ...prev, [group.groupId]: true }))
+
     try {
       await Promise.all(group.entries.map((r) => updateReservationStatus(r.id, 'enUso')))
       const targetIds = new Set(group.entries.map((r) => r.id))
@@ -305,10 +323,22 @@ export default function App() {
       }
     } catch {
       showToast('Error al actualizar estado', 'error')
+    } finally {
+      busyGroupsRef.current.delete(group.groupId)
+      setBusyGroupIds((prev) => {
+        const next = { ...prev }
+        delete next[group.groupId]
+        return next
+      })
     }
   }
 
   async function handleReturnGroupToAvailable(group: ReservationGroup) {
+    if (busyGroupsRef.current.has(group.groupId)) return
+
+    busyGroupsRef.current.add(group.groupId)
+    setBusyGroupIds((prev) => ({ ...prev, [group.groupId]: true }))
+
     try {
       await Promise.all(group.entries.map((r) => returnReservation(r.id)))
       const targetIds = new Set(group.entries.map((r) => r.id))
@@ -341,6 +371,13 @@ export default function App() {
       }
     } catch {
       showToast('Error al devolver artículos', 'error')
+    } finally {
+      busyGroupsRef.current.delete(group.groupId)
+      setBusyGroupIds((prev) => {
+        const next = { ...prev }
+        delete next[group.groupId]
+        return next
+      })
     }
   }
 
@@ -508,9 +545,10 @@ export default function App() {
                             <div className="relative flex-1 min-w-0">
                               <select
                                 value={row.itemId}
+                                disabled={isSubmitting}
                                 onChange={(e) => updateRowItem(row.rowId, e.target.value)}
                                 aria-label="Seleccionar artículo"
-                                className={`w-full bg-[#264032] hover:bg-[#20362a] border border-white/20 rounded-xl py-3 pl-3.5 pr-10 text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-[#b9d72b]/50 focus:border-[#b9d72b] transition-all cursor-pointer ${
+                                className={`w-full bg-[#264032] hover:bg-[#20362a] border border-white/20 rounded-xl py-3 pl-3.5 pr-10 text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-[#b9d72b]/50 focus:border-[#b9d72b] transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
                                   hasItem ? 'text-white' : 'text-white/60'
                                 }`}
                               >
@@ -543,12 +581,12 @@ export default function App() {
                             <div className="flex items-center justify-between sm:justify-end gap-2 shrink-0">
                               <div
                                 className={`inline-flex items-center bg-[#264032] border border-white/15 rounded-xl p-1 transition-opacity ${
-                                  hasItem ? 'opacity-100' : 'opacity-45'
+                                  hasItem && !isSubmitting ? 'opacity-100' : 'opacity-45'
                                 }`}
                               >
                                 <button
                                   type="button"
-                                  disabled={!hasItem}
+                                  disabled={!hasItem || isSubmitting}
                                   onClick={() => updateRowQty(row.rowId, row.qty - 1)}
                                   aria-label="Disminuir cantidad"
                                   className="w-9 h-9 rounded-lg bg-[#355543] hover:bg-[#3f644f] active:scale-95 text-white flex items-center justify-center transition-all cursor-pointer disabled:cursor-not-allowed disabled:hover:bg-[#355543]"
@@ -558,7 +596,7 @@ export default function App() {
                                 <input
                                   type="number"
                                   min={1}
-                                  disabled={!hasItem}
+                                  disabled={!hasItem || isSubmitting}
                                   value={row.qty}
                                   onChange={(e) => {
                                     const val = parseInt(e.target.value, 10)
@@ -569,7 +607,7 @@ export default function App() {
                                 />
                                 <button
                                   type="button"
-                                  disabled={!hasItem}
+                                  disabled={!hasItem || isSubmitting}
                                   onClick={() => updateRowQty(row.rowId, row.qty + 1)}
                                   aria-label="Aumentar cantidad"
                                   className="w-9 h-9 rounded-lg bg-[#355543] hover:bg-[#3f644f] active:scale-95 text-white flex items-center justify-center transition-all cursor-pointer disabled:cursor-not-allowed disabled:hover:bg-[#355543]"
@@ -580,7 +618,7 @@ export default function App() {
 
                               <button
                                 type="button"
-                                disabled={!hasItem}
+                                disabled={!hasItem || isSubmitting}
                                 onClick={() => updateRowQty(row.rowId, Math.max(1, maxForRow))}
                                 className="font-display h-11 px-3 rounded-xl bg-[#264032] hover:bg-[#1f3529] active:scale-95 border border-[#b9d72b]/45 text-[#b9d72b] text-[11px] font-bold uppercase tracking-[0.06em] transition-all cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed disabled:hover:bg-[#264032]"
                               >
@@ -590,12 +628,13 @@ export default function App() {
                               {rows.length > 1 && (
                                 <button
                                   type="button"
+                                  disabled={isSubmitting}
                                   onClick={(e) => {
                                     e.stopPropagation()
                                     removeRow(row.rowId)
                                   }}
                                   aria-label="Quitar artículo"
-                                  className="w-11 h-11 shrink-0 rounded-xl bg-[#264032] hover:bg-rose-500/20 border border-white/15 hover:border-rose-400/40 text-white/70 hover:text-rose-300 flex items-center justify-center transition-all cursor-pointer"
+                                  className="w-11 h-11 shrink-0 rounded-xl bg-[#264032] hover:bg-rose-500/20 border border-white/15 hover:border-rose-400/40 text-white/70 hover:text-rose-300 flex items-center justify-center transition-all cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
                                 >
                                   <Trash2 className="w-4 h-4" />
                                 </button>
@@ -608,7 +647,7 @@ export default function App() {
 
                     <button
                       type="button"
-                      disabled={!canAddMoreRows}
+                      disabled={!canAddMoreRows || isSubmitting}
                       onClick={addRow}
                       className="font-display w-full py-2.5 px-4 rounded-xl bg-[#264032]/75 hover:bg-[#264032] active:scale-[0.99] border border-dashed border-[#b9d72b]/45 hover:border-[#b9d72b] text-[#b9d72b] text-xs font-bold uppercase tracking-[0.06em] inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-[#264032]/75 disabled:hover:border-[#b9d72b]/45"
                     >
@@ -630,19 +669,21 @@ export default function App() {
                       <div className="grid grid-cols-2 gap-2.5">
                         <input
                           type="time"
+                          disabled={isSubmitting}
                           value={startTime}
                           onChange={(e) => setStartTime(e.target.value)}
                           aria-label="Hora de inicio"
                           required
-                          className="w-full bg-[#264032] border border-white/20 rounded-xl px-3 py-2.5 text-sm font-semibold text-white focus:outline-none focus:ring-2 focus:ring-[#b9d72b]/50 focus:border-[#b9d72b]"
+                          className="w-full bg-[#264032] border border-white/20 rounded-xl px-3 py-2.5 text-sm font-semibold text-white focus:outline-none focus:ring-2 focus:ring-[#b9d72b]/50 focus:border-[#b9d72b] disabled:opacity-50"
                         />
                         <input
                           type="time"
+                          disabled={isSubmitting}
                           value={endTime}
                           onChange={(e) => setEndTime(e.target.value)}
                           aria-label="Hora de término"
                           required
-                          className="w-full bg-[#264032] border border-white/20 rounded-xl px-3 py-2.5 text-sm font-semibold text-white focus:outline-none focus:ring-2 focus:ring-[#b9d72b]/50 focus:border-[#b9d72b]"
+                          className="w-full bg-[#264032] border border-white/20 rounded-xl px-3 py-2.5 text-sm font-semibold text-white focus:outline-none focus:ring-2 focus:ring-[#b9d72b]/50 focus:border-[#b9d72b] disabled:opacity-50"
                         />
                       </div>
                     </div>
@@ -659,11 +700,12 @@ export default function App() {
                           id="managerInput"
                           type="text"
                           required
+                          disabled={isSubmitting}
                           maxLength={48}
                           value={manager}
                           onChange={(e) => setManager(e.target.value)}
                           placeholder="Ej: Guía Juan Pérez"
-                          className="w-full bg-[#264032] border border-white/20 rounded-xl px-3.5 py-2.5 text-sm text-white placeholder-white/40 focus:outline-none focus:ring-2 focus:ring-[#b9d72b]/50 focus:border-[#b9d72b]"
+                          className="w-full bg-[#264032] border border-white/20 rounded-xl px-3.5 py-2.5 text-sm text-white placeholder-white/40 focus:outline-none focus:ring-2 focus:ring-[#b9d72b]/50 focus:border-[#b9d72b] disabled:opacity-50"
                         />
                       </div>
 
@@ -678,11 +720,12 @@ export default function App() {
                           id="userGroupInput"
                           type="text"
                           required
+                          disabled={isSubmitting}
                           maxLength={48}
                           value={userGroup}
                           onChange={(e) => setUserGroup(e.target.value)}
                           placeholder="Ej: Grupo Sendero, Familia Rojas"
-                          className="w-full bg-[#264032] border border-white/20 rounded-xl px-3.5 py-2.5 text-sm text-white placeholder-white/40 focus:outline-none focus:ring-2 focus:ring-[#b9d72b]/50 focus:border-[#b9d72b]"
+                          className="w-full bg-[#264032] border border-white/20 rounded-xl px-3.5 py-2.5 text-sm text-white placeholder-white/40 focus:outline-none focus:ring-2 focus:ring-[#b9d72b]/50 focus:border-[#b9d72b] disabled:opacity-50"
                         />
                       </div>
                     </div>
@@ -690,19 +733,24 @@ export default function App() {
                     <div className="grid grid-cols-1 sm:grid-cols-[1fr_auto] gap-2.5 pt-1">
                       <button
                         type="submit"
-                        disabled={selectableCatalogCount === 0}
+                        disabled={selectableCatalogCount === 0 || isSubmitting}
                         className="font-display w-full py-3.5 px-4 rounded-xl bg-[#b9d72b] hover:bg-[#c4e22e] active:scale-[0.98] text-[#111f16] font-extrabold text-xs sm:text-sm uppercase tracking-[0.08em] shadow-md shadow-black/25 flex items-center justify-center gap-2 transition-all cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
                       >
                         <CalendarCheck2 className="w-4 h-4" />
                         <span>
-                          {selectableCatalogCount > 0 ? 'Confirmar reserva' : 'Sin stock disponible'}
+                          {isSubmitting
+                            ? 'Guardando...'
+                            : selectableCatalogCount > 0
+                              ? 'Confirmar reserva'
+                              : 'Sin stock disponible'}
                         </span>
                       </button>
 
                       <button
                         type="button"
+                        disabled={isSubmitting}
                         onClick={() => setIsReserveOpen(false)}
-                        className="font-display py-3.5 px-4 rounded-xl bg-[#264032] hover:bg-[#1f3529] active:scale-[0.98] border border-white/15 text-white/85 hover:text-white font-bold text-xs uppercase tracking-[0.06em] transition-all cursor-pointer"
+                        className="font-display py-3.5 px-4 rounded-xl bg-[#264032] hover:bg-[#1f3529] active:scale-[0.98] border border-white/15 text-white/85 hover:text-white font-bold text-xs uppercase tracking-[0.06em] transition-all cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
                       >
                         Cancelar
                       </button>
@@ -893,6 +941,7 @@ export default function App() {
                           const isReservado = group.status === 'reservado'
                           const resManager = (group.owner || '').trim()
                           const resUserGroup = (group.user || '').trim()
+                          const isGroupBusy = Boolean(busyGroupIds[group.groupId])
 
                           return (
                             <tr
@@ -969,20 +1018,22 @@ export default function App() {
                                   {isReservado && (
                                     <button
                                       type="button"
+                                      disabled={isGroupBusy}
                                       onClick={() => handleMarkGroupAsInUse(group)}
-                                      className="font-display inline-flex items-center justify-center gap-1 py-1.5 px-2.5 rounded-lg bg-[#4fb3d9]/20 hover:bg-[#4fb3d9]/30 border border-[#4fb3d9]/45 text-[#4fb3d9] text-[10px] font-bold uppercase tracking-[0.05em] transition-all active:scale-[0.98] cursor-pointer"
+                                      className="font-display inline-flex items-center justify-center gap-1 py-1.5 px-2.5 rounded-lg bg-[#4fb3d9]/20 hover:bg-[#4fb3d9]/30 border border-[#4fb3d9]/45 text-[#4fb3d9] text-[10px] font-bold uppercase tracking-[0.05em] transition-all active:scale-[0.98] cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
                                     >
                                       <Play className="w-3 h-3" />
-                                      <span>En uso</span>
+                                      <span>{isGroupBusy ? 'Procesando...' : 'En uso'}</span>
                                     </button>
                                   )}
                                   <button
                                     type="button"
+                                    disabled={isGroupBusy}
                                     onClick={() => handleReturnGroupToAvailable(group)}
-                                    className="font-display inline-flex items-center justify-center gap-1 py-1.5 px-2.5 rounded-lg bg-[#8fd14f]/20 hover:bg-[#8fd14f]/30 border border-[#8fd14f]/45 text-[#8fd14f] text-[10px] font-bold uppercase tracking-[0.05em] transition-all active:scale-[0.98] cursor-pointer"
+                                    className="font-display inline-flex items-center justify-center gap-1 py-1.5 px-2.5 rounded-lg bg-[#8fd14f]/20 hover:bg-[#8fd14f]/30 border border-[#8fd14f]/45 text-[#8fd14f] text-[10px] font-bold uppercase tracking-[0.05em] transition-all active:scale-[0.98] cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
                                   >
                                     <CheckCircle2 className="w-3 h-3" />
-                                    <span>Devolver</span>
+                                    <span>{isGroupBusy ? 'Procesando...' : 'Devolver'}</span>
                                   </button>
                                 </div>
                               </td>
@@ -1000,6 +1051,7 @@ export default function App() {
                     const isReservado = group.status === 'reservado'
                     const resManager = (group.owner || '').trim()
                     const resUserGroup = (group.user || '').trim()
+                    const isGroupBusy = Boolean(busyGroupIds[group.groupId])
 
                     return (
                       <article
@@ -1083,20 +1135,22 @@ export default function App() {
                             {isReservado && (
                               <button
                                 type="button"
+                                disabled={isGroupBusy}
                                 onClick={() => handleMarkGroupAsInUse(group)}
-                                className="font-display inline-flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl bg-[#4fb3d9]/20 hover:bg-[#4fb3d9]/30 border border-[#4fb3d9]/45 text-[#4fb3d9] text-[11px] font-bold uppercase tracking-[0.05em] transition-all active:scale-[0.98] cursor-pointer"
+                                className="font-display inline-flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl bg-[#4fb3d9]/20 hover:bg-[#4fb3d9]/30 border border-[#4fb3d9]/45 text-[#4fb3d9] text-[11px] font-bold uppercase tracking-[0.05em] transition-all active:scale-[0.98] cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
                               >
                                 <Play className="w-3.5 h-3.5" />
-                                <span>En uso</span>
+                                <span>{isGroupBusy ? 'Procesando...' : 'En uso'}</span>
                               </button>
                             )}
                             <button
                               type="button"
+                              disabled={isGroupBusy}
                               onClick={() => handleReturnGroupToAvailable(group)}
-                              className="font-display inline-flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl bg-[#8fd14f]/20 hover:bg-[#8fd14f]/30 border border-[#8fd14f]/45 text-[#8fd14f] text-[11px] font-bold uppercase tracking-[0.05em] transition-all active:scale-[0.98] cursor-pointer"
+                              className="font-display inline-flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl bg-[#8fd14f]/20 hover:bg-[#8fd14f]/30 border border-[#8fd14f]/45 text-[#8fd14f] text-[11px] font-bold uppercase tracking-[0.05em] transition-all active:scale-[0.98] cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
                             >
                               <CheckCircle2 className="w-3.5 h-3.5" />
-                              <span>Devolver</span>
+                              <span>{isGroupBusy ? 'Procesando...' : 'Devolver'}</span>
                             </button>
                           </div>
                         </div>
