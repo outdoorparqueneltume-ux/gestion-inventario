@@ -72,36 +72,25 @@ def format_inventory_message(
     hora = current_time.strftime("%H:%M")
 
     stats = compute_inventory_stats(catalog, rentals)
-    lines = [f"<b>Inventario · {hora}</b>", ""]
+    lines = [f"<b>Inventario ({hora})</b>"]
 
     if not stats:
-        lines.append("Sin artículos registrados.")
-    else:
-        for entry in stats:
-            icon = ITEM_ICONS.get(entry.item.id, "🎒")
-            name = html.escape(entry.item.name)
-            detail_parts: list[str] = []
-            if entry.reservado > 0:
-                detail_parts.append(f"{entry.reservado} res")
-            if entry.en_uso > 0:
-                detail_parts.append(f"{entry.en_uso} uso")
+        lines.append("Sin artículos.")
+        return "\n".join(lines)
 
-            detail = f" <i>({' · '.join(detail_parts)})</i>" if detail_parts else ""
-            lines.append(
-                f"{icon} {name}: <b>{entry.disponible}/{entry.item.total}</b>{detail}"
-            )
+    for entry in stats:
+        icon = ITEM_ICONS.get(entry.item.id, "•")
+        name = html.escape(entry.item.name)
+        parts: list[str] = []
+        if entry.reservado > 0:
+            etiqueta_res = "reservado" if entry.reservado == 1 else "reservados"
+            parts.append(f"{entry.reservado} {etiqueta_res}")
+        if entry.en_uso > 0:
+            parts.append(f"{entry.en_uso} en uso")
 
-    reserved_count = sum(1 for r in rentals if r.status == "reservado")
-    in_use_count = sum(1 for r in rentals if r.status == "enUso")
-    total_active = reserved_count + in_use_count
-
-    if total_active > 0:
-        summary_parts: list[str] = []
-        if reserved_count > 0:
-            summary_parts.append(f"{reserved_count} res")
-        if in_use_count > 0:
-            summary_parts.append(f"{in_use_count} uso")
-        lines.append("")
-        lines.append(f"Activos: <b>{total_active}</b> <i>({' · '.join(summary_parts)})</i>")
+        suffix = f" ({', '.join(parts)})" if parts else ""
+        lines.append(
+            f"{icon} {name}: <b>{entry.disponible}/{entry.item.total}</b>{suffix}"
+        )
 
     return "\n".join(lines)
