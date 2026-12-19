@@ -22,7 +22,6 @@ import {
 } from 'lucide-react'
 import type { CatalogItem, FilterType, Reservation, ToastMessage, ToastType } from './types'
 import {
-  DEFAULT_CATALOG,
   createReservation,
   fetchCatalog,
   fetchReservations,
@@ -83,7 +82,7 @@ const LIST_ITEMS_PER_PAGE = 8
 const GRID_ITEMS_PER_PAGE = 4
 
 export default function App() {
-  const [catalog, setCatalog] = useState<CatalogItem[]>(DEFAULT_CATALOG)
+  const [catalog, setCatalog] = useState<CatalogItem[]>([])
   const [reservations, setReservations] = useState<Reservation[]>([])
   const [groupMap, setGroupMap] = useState<Record<string, string>>(() => loadGroupMap())
   const [activeFilter, setActiveFilter] = useState<FilterType>('todas')
@@ -115,7 +114,7 @@ export default function App() {
         setCatalog(catData)
         setReservations(resData)
       } catch {
-        showToast('No se pudo conectar al servidor, usando datos locales', 'error')
+        showToast('No se pudo conectar con Google Sheets', 'error')
       }
     }
     init()
@@ -136,7 +135,7 @@ export default function App() {
   }
 
   function getCatalogItem(id: string): CatalogItem {
-    return catalog.find((c) => c.id === id) || catalog[0]
+    return catalog.find((c) => c.id === id) || { id, name: id, total: 0 }
   }
 
   function getItemStats(itemId: string) {
@@ -995,117 +994,117 @@ export default function App() {
                   </div>
                 </div>
               ) : (
-              /* Vista en recuadros (máximo 4 recuadros por página) */
-              <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-3.5 items-stretch">
-                {paginatedReservations.map((group) => {
-                  const isReservado = group.status === 'reservado'
-                  const resManager = (group.owner || '').trim()
-                  const resUserGroup = (group.user || '').trim()
+                /* Vista en recuadros (máximo 4 recuadros por página) */
+                <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-3.5 items-stretch">
+                  {paginatedReservations.map((group) => {
+                    const isReservado = group.status === 'reservado'
+                    const resManager = (group.owner || '').trim()
+                    const resUserGroup = (group.user || '').trim()
 
-                  return (
-                    <article
-                      key={group.groupId}
-                      className={`bg-[#355543] border ${
-                        isReservado ? 'border-[#f5b942]/30' : 'border-[#4fb3d9]/30'
-                      } rounded-2xl p-3.5 flex flex-col h-full gap-3 shadow-md shadow-black/20`}
-                    >
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="min-w-0 flex-1">
-                          {group.entries.length === 1 ? (
-                            <h3 className="text-sm font-bold text-white leading-snug">
-                              <span className="text-[#b9d72b] tabular-nums">
-                                {group.entries[0].qty} ×
-                              </span>{' '}
-                              {getCatalogItem(group.entries[0].itemId).name}
-                            </h3>
+                    return (
+                      <article
+                        key={group.groupId}
+                        className={`bg-[#355543] border ${
+                          isReservado ? 'border-[#f5b942]/30' : 'border-[#4fb3d9]/30'
+                        } rounded-2xl p-3.5 flex flex-col h-full gap-3 shadow-md shadow-black/20`}
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0 flex-1">
+                            {group.entries.length === 1 ? (
+                              <h3 className="text-sm font-bold text-white leading-snug">
+                                <span className="text-[#b9d72b] tabular-nums">
+                                  {group.entries[0].qty} ×
+                                </span>{' '}
+                                {getCatalogItem(group.entries[0].itemId).name}
+                              </h3>
+                            ) : (
+                              <div className="space-y-1.5">
+                                <span className="block text-[10px] font-bold uppercase tracking-[0.06em] text-[#b9d72b]/90">
+                                  {group.entries.length} artículos en esta reserva
+                                </span>
+                                <ul className="space-y-1">
+                                  {group.entries.map((entry) => (
+                                    <li
+                                      key={entry.id}
+                                      className="text-sm font-bold text-white leading-snug flex items-baseline gap-1.5"
+                                    >
+                                      <span className="w-1.5 h-1.5 rounded-full bg-[#b9d72b] shrink-0 translate-y-[-1px]" />
+                                      <span className="truncate">
+                                        <span className="text-[#b9d72b] tabular-nums">
+                                          {entry.qty} ×
+                                        </span>{' '}
+                                        {getCatalogItem(entry.itemId).name}
+                                      </span>
+                                    </li>
+                                  ))}
+                                </ul>
+                              </div>
+                            )}
+                            {(resUserGroup || resManager) && (
+                              <div className="mt-1.5 space-y-0.5">
+                                {resUserGroup && (
+                                  <p className="text-xs text-white/80 flex items-center gap-1.5 truncate">
+                                    <Users className="w-3 h-3 text-[#b9d72b] shrink-0" />
+                                    <span className="truncate">{resUserGroup}</span>
+                                  </p>
+                                )}
+                                {resManager && (
+                                  <p className="text-[11px] text-white/65 flex items-center gap-1.5 truncate">
+                                    <UserCheck className="w-3 h-3 text-[#b9d72b]/85 shrink-0" />
+                                    <span className="truncate">Enc: {resManager}</span>
+                                  </p>
+                                )}
+                              </div>
+                            )}
+                          </div>
+
+                          {isReservado ? (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-[0.05em] bg-[#f5b942]/20 text-[#f5b942] border border-[#f5b942]/40 shrink-0">
+                              <span className="w-1.5 h-1.5 rounded-full bg-[#f5b942]" />
+                              Reservado
+                            </span>
                           ) : (
-                            <div className="space-y-1.5">
-                              <span className="block text-[10px] font-bold uppercase tracking-[0.06em] text-[#b9d72b]/90">
-                                {group.entries.length} artículos en esta reserva
-                              </span>
-                              <ul className="space-y-1">
-                                {group.entries.map((entry) => (
-                                  <li
-                                    key={entry.id}
-                                    className="text-sm font-bold text-white leading-snug flex items-baseline gap-1.5"
-                                  >
-                                    <span className="w-1.5 h-1.5 rounded-full bg-[#b9d72b] shrink-0 translate-y-[-1px]" />
-                                    <span className="truncate">
-                                      <span className="text-[#b9d72b] tabular-nums">
-                                        {entry.qty} ×
-                                      </span>{' '}
-                                      {getCatalogItem(entry.itemId).name}
-                                    </span>
-                                  </li>
-                                ))}
-                              </ul>
-                            </div>
-                          )}
-                          {(resUserGroup || resManager) && (
-                            <div className="mt-1.5 space-y-0.5">
-                              {resUserGroup && (
-                                <p className="text-xs text-white/80 flex items-center gap-1.5 truncate">
-                                  <Users className="w-3 h-3 text-[#b9d72b] shrink-0" />
-                                  <span className="truncate">{resUserGroup}</span>
-                                </p>
-                              )}
-                              {resManager && (
-                                <p className="text-[11px] text-white/65 flex items-center gap-1.5 truncate">
-                                  <UserCheck className="w-3 h-3 text-[#b9d72b]/85 shrink-0" />
-                                  <span className="truncate">Enc: {resManager}</span>
-                                </p>
-                              )}
-                            </div>
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-[0.05em] bg-[#4fb3d9]/20 text-[#4fb3d9] border border-[#4fb3d9]/40 shrink-0">
+                              <span className="w-1.5 h-1.5 rounded-full bg-[#4fb3d9]" />
+                              En uso
+                            </span>
                           )}
                         </div>
 
-                        {isReservado ? (
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-[0.05em] bg-[#f5b942]/20 text-[#f5b942] border border-[#f5b942]/40 shrink-0">
-                            <span className="w-1.5 h-1.5 rounded-full bg-[#f5b942]" />
-                            Reservado
-                          </span>
-                        ) : (
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-[0.05em] bg-[#4fb3d9]/20 text-[#4fb3d9] border border-[#4fb3d9]/40 shrink-0">
-                            <span className="w-1.5 h-1.5 rounded-full bg-[#4fb3d9]" />
-                            En uso
-                          </span>
-                        )}
-                      </div>
+                        <div className="mt-auto pt-2 space-y-3">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-[#264032] border border-white/15 text-xs font-semibold text-white tabular-nums">
+                              <Clock className="w-3.5 h-3.5 text-[#b9d72b]" />
+                              {group.startTime} – {group.endTime} hrs
+                            </span>
+                          </div>
 
-                      <div className="mt-auto pt-2 space-y-3">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-[#264032] border border-white/15 text-xs font-semibold text-white tabular-nums">
-                            <Clock className="w-3.5 h-3.5 text-[#b9d72b]" />
-                            {group.startTime} – {group.endTime} hrs
-                          </span>
-                        </div>
-
-                        <div className={`grid ${isReservado ? 'grid-cols-2' : 'grid-cols-1'} gap-2`}>
-                          {isReservado && (
+                          <div className={`grid ${isReservado ? 'grid-cols-2' : 'grid-cols-1'} gap-2`}>
+                            {isReservado && (
+                              <button
+                                type="button"
+                                onClick={() => handleMarkGroupAsInUse(group)}
+                                className="font-display inline-flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl bg-[#4fb3d9]/20 hover:bg-[#4fb3d9]/30 border border-[#4fb3d9]/45 text-[#4fb3d9] text-[11px] font-bold uppercase tracking-[0.05em] transition-all active:scale-[0.98] cursor-pointer"
+                              >
+                                <Play className="w-3.5 h-3.5" />
+                                <span>En uso</span>
+                              </button>
+                            )}
                             <button
                               type="button"
-                              onClick={() => handleMarkGroupAsInUse(group)}
-                              className="font-display inline-flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl bg-[#4fb3d9]/20 hover:bg-[#4fb3d9]/30 border border-[#4fb3d9]/45 text-[#4fb3d9] text-[11px] font-bold uppercase tracking-[0.05em] transition-all active:scale-[0.98] cursor-pointer"
+                              onClick={() => handleReturnGroupToAvailable(group)}
+                              className="font-display inline-flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl bg-[#8fd14f]/20 hover:bg-[#8fd14f]/30 border border-[#8fd14f]/45 text-[#8fd14f] text-[11px] font-bold uppercase tracking-[0.05em] transition-all active:scale-[0.98] cursor-pointer"
                             >
-                              <Play className="w-3.5 h-3.5" />
-                              <span>En uso</span>
+                              <CheckCircle2 className="w-3.5 h-3.5" />
+                              <span>Devolver</span>
                             </button>
-                          )}
-                          <button
-                            type="button"
-                            onClick={() => handleReturnGroupToAvailable(group)}
-                            className="font-display inline-flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl bg-[#8fd14f]/20 hover:bg-[#8fd14f]/30 border border-[#8fd14f]/45 text-[#8fd14f] text-[11px] font-bold uppercase tracking-[0.05em] transition-all active:scale-[0.98] cursor-pointer"
-                          >
-                            <CheckCircle2 className="w-3.5 h-3.5" />
-                            <span>Devolver</span>
-                          </button>
+                          </div>
                         </div>
-                      </div>
-                    </article>
-                  )
-                })}
-              </div>
-            )}
+                      </article>
+                    )
+                  })}
+                </div>
+              )}
             </div>
 
             {/* Paginación */}

@@ -1,47 +1,82 @@
 import type { CatalogItem, Reservation, ReservationStatus } from '../types'
 
-const API_URL = import.meta.env.VITE_API_URL || ''
-const USE_MOCK = !API_URL
+const API_URL = (import.meta.env.VITE_API_URL || '').trim()
+const API_TOKEN = (import.meta.env.VITE_API_TOKEN || '').trim()
 const RESERVATIONS_KEY = 'parque_neltume_reservas_v2'
 
-export const DEFAULT_CATALOG: CatalogItem[] = [
-  { id: 'arneses-rojos', name: 'Arneses rojos', total: 16 },
-  { id: 'arneses-azules', name: 'Arneses azules', total: 28 },
-  { id: 'cascos-grises', name: 'Cascos grises', total: 16 },
-  { id: 'cascos-blancos', name: 'Cascos blancos', total: 32 },
-]
-
-function loadLocalReservations(): Reservation[] {
-  try {
-    const raw = localStorage.getItem(RESERVATIONS_KEY)
-    if (!raw) return []
-    const parsed = JSON.parse(raw)
-    return Array.isArray(parsed) ? parsed : []
-  } catch {
-    return []
+function ensureApiUrl(): void {
+  if (!API_URL) {
+    throw new Error('Falta configurar VITE_API_URL en .env o Vercel')
   }
+}
+
+async function getAppsScript<T>(action: 'inventario' | 'prestamos'): Promise<T> {
+  ensureApiUrl()
+  const url = new URL(API_URL)
+  url.searchParams.set('action', action)
+  if (API_TOKEN) {
+    url.searchParams.set('token', API_TOKEN)
+  }
+
+  const res = await fetch(url.toString(), {
+    method: 'GET',
+    redirect: 'follow',
+  })
+
+  if (!res.ok) {
+    throw new Error(`Error al consultar ${action} (${res.status})`)
+  }
+
+  const data = await res.json()
+  if (data && typeof data === 'object' && 'error' in data) {
+    throw new Error(String(data.error))
+  }
+
+  return data as T
+}
+
+async function postAppsScript<T>(payload: Record<string, unknown>): Promise<T> {
+  ensureApiUrl()
+
+  const res = await fetch(API_URL, {
+    method: 'POST',
+    redirect: 'follow',
+    // text/plain evita el preflight OPTIONS que Google Apps Script bloquea por CORS
+    headers: {
+      'Content-Type': 'text/plain;charset=utf-8',
+    },
+    body: JSON.stringify({
+      token: API_TOKEN,
+      ...payload,
+    }),
+  })
+
+  if (!res.ok) {
+    throw new Error(`Error al guardar cambios (${res.status})`)
+  }
+
+  const data = await res.json()
+  if (data && typeof data === 'object' && 'error' in data) {
+    throw new Error(String(data.error))
+  }
+
+  return data as T
 }
 
 export function saveLocalReservations(reservations: Reservation[]): void {
   try {
     localStorage.setItem(RESERVATIONS_KEY, JSON.stringify(reservations))
   } catch (e) {
-    console.warn('No se pudieron guardar las reservas', e)
+    console.warn('No se pudieron guardar las reservas en caché local', e)
   }
 }
 
 export async function fetchCatalog(): Promise<CatalogItem[]> {
-  if (USE_MOCK) return DEFAULT_CATALOG
-  const res = await fetch(`${API_URL}/inventario`)
-  if (!res.ok) throw new Error('Error al cargar el inventario')
-  return res.json()
+  return getAppsScript<CatalogItem[]>('inventario')
 }
 
 export async function fetchReservations(): Promise<Reservation[]> {
-  if (USE_MOCK) return loadLocalReservations()
-  const res = await fetch(`${API_URL}/prestamos`)
-  if (!res.ok) throw new Error('Error al cargar las reservas')
-  return res.json()
+  return getAppsScript<Reservation[]>('prestamos')
 }
 
 export async function createReservation(
@@ -53,28 +88,26 @@ export async function createReservation(
     status: 'reservado',
   }
 
-  if (USE_MOCK) return newItem
-
-  const res = await fetch(`${API_URL}/prestamos`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(newItem),
+  const created = await postAppsScript<Partial<Reservation>>({
+    action: 'crear',
+    data: newItem,
   })
-  if (!res.ok) throw new Error('Error al crear la reserva')
-  return res.json()
+
+  return {
+    ...newItem,
+    ...created,
+  }
 }
 
 export async function updateReservationStatus(
   id: string,
   status: ReservationStatus
 ): Promise<void> {
-  if (USE_MOCK) return
-  const res = await fetch(`${API_URL}/prestamos/${id}/estado`, {
-    method: 'PATCH',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ status }),
+  await postAppsScript<{ ok: boolean }>({
+    action: 'estado',
+    id,
+    status,
   })
-  if (!res.ok) throw new Error('Error al actualizar estado')
 }
 
 export async function updateReservationTime(
@@ -82,19 +115,17 @@ export async function updateReservationTime(
   startTime: string,
   endTime: string
 ): Promise<void> {
-  if (USE_MOCK) return
-  const res = await fetch(`${API_URL}/prestamos/${id}/horario`, {
-    method: 'PATCH',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ startTime, endTime }),
+  await postAppsScript<{ ok: boolean }>({
+    action: 'horario',
+    id,
+    startTime,
+    endTime,
   })
-  if (!res.ok) throw new Error('Error al actualizar horario')
 }
 
 export async function returnReservation(id: string): Promise<void> {
-  if (USE_MOCK) return
-  const res = await fetch(`${API_URL}/prestamos/${id}/devolver`, {
-    method: 'PATCH',
+  await postAppsScript<{ ok: boolean }>({
+    action: 'devolver',
+    id,
   })
-  if (!res.ok) throw new Error('Error al devolver artículos')
 }
