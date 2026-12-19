@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react'
 import {
   AlertCircle,
   Boxes,
+  Calendar,
   CalendarCheck2,
   CalendarClock,
   CheckCircle2,
@@ -12,9 +13,11 @@ import {
   Info,
   LayoutGrid,
   List,
+  Loader2,
   Minus,
   Play,
   Plus,
+  RefreshCw,
   Trash2,
   UserCheck,
   Users,
@@ -53,7 +56,58 @@ function formatNowDateTime(): string {
   const d = String(now.getDate()).padStart(2, '0')
   const hh = String(now.getHours()).padStart(2, '0')
   const mm = String(now.getMinutes()).padStart(2, '0')
-  return `${y}-${m}-${d} ${hh}:${mm}`
+  return `${d}-${m}-${y} ${hh}:${mm}`
+}
+
+function getTodayDateInput(): string {
+  const now = new Date()
+  const y = now.getFullYear()
+  const m = String(now.getMonth() + 1).padStart(2, '0')
+  const d = String(now.getDate()).padStart(2, '0')
+  return `${y}-${m}-${d}`
+}
+
+function formatDateInputToDMY(isoDate: string): string {
+  const match = (isoDate || '').trim().match(/^(\d{4})-(\d{2})-(\d{2})$/)
+  if (!match) return isoDate.trim()
+  const [, y, m, d] = match
+  return `${d}-${m}-${y}`
+}
+
+function parseDateTimeParts(value: string): { date: string | null; time: string } {
+  const trimmed = (value || '').trim()
+
+  // Formato DD-MM-AAAA HH:mm o DD/MM/AAAA HH:mm
+  const dmyMatch = trimmed.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})[ T](\d{1,2}:\d{2})(?::\d{2})?$/)
+  if (dmyMatch) {
+    const [, d, m, y, hhmm] = dmyMatch
+    return {
+      date: `${d.padStart(2, '0')}-${m.padStart(2, '0')}-${y}`,
+      time: hhmm.padStart(5, '0'),
+    }
+  }
+
+  // Formato AAAA-MM-DD HH:mm o AAAA/MM/DD HH:mm
+  const isoMatch = trimmed.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})[ T](\d{1,2}:\d{2})(?::\d{2})?$/)
+  if (isoMatch) {
+    const [, y, m, d, hhmm] = isoMatch
+    return {
+      date: `${d.padStart(2, '0')}-${m.padStart(2, '0')}-${y}`,
+      time: hhmm.padStart(5, '0'),
+    }
+  }
+
+  return { date: null, time: trimmed }
+}
+
+function formatSchedule(startValue: string, endValue: string) {
+  const start = parseDateTimeParts(startValue)
+  const end = parseDateTimeParts(endValue)
+
+  return {
+    dateLabel: start.date || end.date,
+    timeLabel: `${start.time} – ${end.time} hrs`,
+  }
 }
 
 // Límites fijos de paginación por formato de vista
@@ -72,6 +126,11 @@ export default function App() {
   const [isReserveOpen, setIsReserveOpen] = useState(false)
   const [isSummaryOpen, setIsSummaryOpen] = useState(false)
 
+  // Estados de carga y refresco
+  const [isInitialLoading, setIsInitialLoading] = useState(true)
+  const [isRefreshing, setIsRefreshing] = useState(false)
+  const [loadingMessage, setLoadingMessage] = useState<string | null>('Cargando...')
+
   // Bloqueos anti-spam para evitar clics repetidos mientras responde Google Sheets
   const [isSubmitting, setIsSubmitting] = useState(false)
   const isSubmittingRef = useRef(false)
@@ -82,6 +141,7 @@ export default function App() {
   const [rows, setRows] = useState<ReservationRow[]>([
     { rowId: 'row-1', itemId: '', qty: 1 },
   ])
+  const [reserveDate, setReserveDate] = useState<string>(() => getTodayDateInput())
   const [startTime, setStartTime] = useState<string>('10:00')
   const [endTime, setEndTime] = useState<string>('12:00')
   const [manager, setManager] = useState<string>('')
@@ -91,14 +151,29 @@ export default function App() {
   const [toast, setToast] = useState<ToastMessage | null>(null)
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
+  async function loadData(options?: { showUpdatedToast?: boolean }) {
+    try {
+      const [catData, resData] = await Promise.all([fetchCatalog(), fetchReservations()])
+      setCatalog(catData)
+      setReservations(resData)
+      saveLocalReservations(resData)
+      if (options?.showUpdatedToast) {
+        showToast('Listado actualizado', 'info')
+      }
+    } catch {
+      showToast('No se pudo conectar con Google Sheets', 'error')
+    }
+  }
+
   useEffect(() => {
     async function init() {
+      setIsInitialLoading(true)
+      setLoadingMessage('Cargando...')
       try {
-        const [catData, resData] = await Promise.all([fetchCatalog(), fetchReservations()])
-        setCatalog(catData)
-        setReservations(resData)
-      } catch {
-        showToast('No se pudo conectar con Google Sheets', 'error')
+        await loadData()
+      } finally {
+        setIsInitialLoading(false)
+        setLoadingMessage(null)
       }
     }
     init()
@@ -116,6 +191,20 @@ export default function App() {
     if (toastTimerRef.current) clearTimeout(toastTimerRef.current)
     setToast({ id: Date.now(), message, type })
     toastTimerRef.current = setTimeout(() => setToast(null), 2500)
+  }
+
+  async function handleRefresh() {
+    if (isRefreshing || isInitialLoading) return
+    setIsRefreshing(true)
+    setLoadingMessage('Cargando...')
+    try {
+      await loadData({ showUpdatedToast: true })
+    } finally {
+      setIsRefreshing(false)
+      if (busyGroupsRef.current.size === 0 && !isSubmittingRef.current) {
+        setLoadingMessage(null)
+      }
+    }
   }
 
   function getCatalogItem(id: string): CatalogItem {
@@ -179,6 +268,10 @@ export default function App() {
     e.preventDefault()
     if (isSubmittingRef.current) return
 
+    if (!reserveDate) {
+      showToast('Selecciona la fecha de la reserva', 'error')
+      return
+    }
     if (!startTime || !endTime) {
       showToast('Selecciona hora de inicio y término', 'error')
       return
@@ -220,18 +313,23 @@ export default function App() {
 
     isSubmittingRef.current = true
     setIsSubmitting(true)
+    setLoadingMessage('Cargando...')
 
     try {
       const owner = manager.trim()
       const user = userGroup.trim()
       const reserveTime = formatNowDateTime()
+      const formattedDate = formatDateInputToDMY(reserveDate)
+      const startTimestamp = `${formattedDate} ${startTime}`
+      const endTimestamp = `${formattedDate} ${endTime}`
       const createdList: Reservation[] = []
+
       for (const [itemId, totalQty] of totalsByItem.entries()) {
         const created = await createReservation({
           itemId,
           qty: totalQty,
-          startTime,
-          endTime,
+          startTime: startTimestamp,
+          endTime: endTimestamp,
           owner,
           user,
           reserveTime,
@@ -245,7 +343,10 @@ export default function App() {
       saveLocalReservations(next)
       setCurrentPage(1)
 
+      const scheduleSummary = `${formattedDate}, ${startTime}–${endTime}`
+
       setRows([{ rowId: `row-${Date.now()}`, itemId: '', qty: 1 }])
+      setReserveDate(getTodayDateInput())
       setManager('')
       setUserGroup('')
       setIsReserveOpen(false)
@@ -253,10 +354,10 @@ export default function App() {
       if (createdList.length === 1) {
         const only = createdList[0]
         const cat = getCatalogItem(only.itemId)
-        showToast(`Reservado: ${only.qty}× ${cat.name} (${startTime}–${endTime})`, 'reservado')
+        showToast(`Reservado: ${only.qty}× ${cat.name} (${scheduleSummary})`, 'reservado')
       } else {
         showToast(
-          `Reserva creada con ${createdList.length} tipos de artículo (${startTime}–${endTime})`,
+          `Reserva creada con ${createdList.length} tipos de artículo (${scheduleSummary})`,
           'reservado'
         )
       }
@@ -266,6 +367,9 @@ export default function App() {
     } finally {
       isSubmittingRef.current = false
       setIsSubmitting(false)
+      if (busyGroupsRef.current.size === 0) {
+        setLoadingMessage(null)
+      }
     }
   }
 
@@ -274,6 +378,7 @@ export default function App() {
 
     busyGroupsRef.current.add(group.groupId)
     setBusyGroupIds((prev) => ({ ...prev, [group.groupId]: true }))
+    setLoadingMessage('Cargando...')
 
     try {
       for (const entry of group.entries) {
@@ -302,6 +407,9 @@ export default function App() {
         delete next[group.groupId]
         return next
       })
+      if (busyGroupsRef.current.size === 0 && !isSubmittingRef.current) {
+        setLoadingMessage(null)
+      }
     }
   }
 
@@ -310,6 +418,7 @@ export default function App() {
 
     busyGroupsRef.current.add(group.groupId)
     setBusyGroupIds((prev) => ({ ...prev, [group.groupId]: true }))
+    setLoadingMessage('Cargando...')
 
     try {
       for (const entry of group.entries) {
@@ -340,6 +449,9 @@ export default function App() {
         delete next[group.groupId]
         return next
       })
+      if (busyGroupsRef.current.size === 0 && !isSubmittingRef.current) {
+        setLoadingMessage(null)
+      }
     }
   }
 
@@ -451,7 +563,7 @@ export default function App() {
             aria-hidden="true"
           />
           <p className="font-display text-sm sm:text-base font-semibold tracking-[0.08em] text-[#b9d72b] uppercase">
-            Inventario de Equipos
+            Reservas de equipamiento
           </p>
         </header>
 
@@ -633,35 +745,70 @@ export default function App() {
                     </button>
                   </div>
 
-                  {/* Paso 2 (Derecha): Horario, encargado, usuario/grupo y acciones */}
+                  {/* Paso 2 (Derecha): Fecha, horario, encargado, usuario/grupo y acciones */}
                   <div className="lg:col-span-5 bg-[#264032]/55 rounded-2xl p-4 space-y-3.5">
                     <span className="font-display block text-[11px] font-bold text-[#b9d72b] uppercase tracking-[0.1em]">
-                      2. Horario y responsables
+                      2. Fecha, horario y responsables
                     </span>
 
-                    <div>
-                      <span className="block text-[10px] font-semibold uppercase tracking-[0.06em] text-white/70 mb-1">
-                        Horario (inicio – término)
-                      </span>
+                    <div className="space-y-2.5">
+                      <div>
+                        <label
+                          htmlFor="reserveDateInput"
+                          className="block text-[10px] font-semibold uppercase tracking-[0.06em] text-white/70 mb-1"
+                        >
+                          Fecha de actividad <span className="text-[#b9d72b]">*</span>
+                        </label>
+                        <input
+                          id="reserveDateInput"
+                          type="date"
+                          disabled={isSubmitting}
+                          value={reserveDate}
+                          onChange={(e) => setReserveDate(e.target.value)}
+                          aria-label="Fecha de actividad"
+                          required
+                          className="w-full bg-[#264032] border border-white/20 rounded-xl px-3 py-2.5 text-sm font-semibold text-white [color-scheme:dark] [&::-webkit-calendar-picker-indicator]:cursor-pointer focus:outline-none focus:ring-2 focus:ring-[#b9d72b]/50 focus:border-[#b9d72b] disabled:opacity-50"
+                        />
+                      </div>
+
                       <div className="grid grid-cols-2 gap-2.5">
-                        <input
-                          type="time"
-                          disabled={isSubmitting}
-                          value={startTime}
-                          onChange={(e) => setStartTime(e.target.value)}
-                          aria-label="Hora de inicio"
-                          required
-                          className="w-full bg-[#264032] border border-white/20 rounded-xl px-3 py-2.5 text-sm font-semibold text-white focus:outline-none focus:ring-2 focus:ring-[#b9d72b]/50 focus:border-[#b9d72b] disabled:opacity-50"
-                        />
-                        <input
-                          type="time"
-                          disabled={isSubmitting}
-                          value={endTime}
-                          onChange={(e) => setEndTime(e.target.value)}
-                          aria-label="Hora de término"
-                          required
-                          className="w-full bg-[#264032] border border-white/20 rounded-xl px-3 py-2.5 text-sm font-semibold text-white focus:outline-none focus:ring-2 focus:ring-[#b9d72b]/50 focus:border-[#b9d72b] disabled:opacity-50"
-                        />
+                        <div>
+                          <label
+                            htmlFor="startTimeInput"
+                            className="block text-[10px] font-semibold uppercase tracking-[0.06em] text-white/70 mb-1"
+                          >
+                            Hora de inicio <span className="text-[#b9d72b]">*</span>
+                          </label>
+                          <input
+                            id="startTimeInput"
+                            type="time"
+                            disabled={isSubmitting}
+                            value={startTime}
+                            onChange={(e) => setStartTime(e.target.value)}
+                            aria-label="Hora de inicio"
+                            required
+                            className="w-full bg-[#264032] border border-white/20 rounded-xl px-3 py-2.5 text-sm font-semibold text-white [color-scheme:dark] [&::-webkit-calendar-picker-indicator]:[filter:none]! [&::-webkit-calendar-picker-indicator]:cursor-pointer focus:outline-none focus:ring-2 focus:ring-[#b9d72b]/50 focus:border-[#b9d72b] disabled:opacity-50"
+                          />
+                        </div>
+
+                        <div>
+                          <label
+                            htmlFor="endTimeInput"
+                            className="block text-[10px] font-semibold uppercase tracking-[0.06em] text-white/70 mb-1"
+                          >
+                            Hora de término <span className="text-[#b9d72b]">*</span>
+                          </label>
+                          <input
+                            id="endTimeInput"
+                            type="time"
+                            disabled={isSubmitting}
+                            value={endTime}
+                            onChange={(e) => setEndTime(e.target.value)}
+                            aria-label="Hora de término"
+                            required
+                            className="w-full bg-[#264032] border border-white/20 rounded-xl px-3 py-2.5 text-sm font-semibold text-white [color-scheme:dark] [&::-webkit-calendar-picker-indicator]:[filter:none]! [&::-webkit-calendar-picker-indicator]:cursor-pointer focus:outline-none focus:ring-2 focus:ring-[#b9d72b]/50 focus:border-[#b9d72b] disabled:opacity-50"
+                          />
+                        </div>
                       </div>
                     </div>
 
@@ -810,47 +957,61 @@ export default function App() {
                 </span>
               </div>
 
-              {/* Interruptor Recuadros / Listado (solo PC >= 1024px) */}
-              {isDesktop && (
-                <div
-                  role="group"
-                  aria-label="Formato de vista de reservas"
-                  className="inline-flex items-center gap-1 bg-[#1d3226] p-1 rounded-xl border border-white/10"
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleRefresh}
+                  disabled={isRefreshing || isInitialLoading}
+                  aria-label="Refrescar listado de reservas"
+                  title="Refrescar listado"
+                  className="font-display inline-flex items-center justify-center gap-1.5 h-8 px-2.5 rounded-xl bg-[#1d3226] hover:bg-[#355543] active:scale-95 border border-white/15 text-[11px] font-bold uppercase tracking-[0.05em] text-white/80 hover:text-[#b9d72b] transition-all cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
                 >
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setViewMode('grid')
-                      setCurrentPage(1)
-                    }}
-                    aria-pressed={viewMode === 'grid'}
-                    className={
-                      viewMode === 'grid'
-                        ? 'font-display inline-flex items-center gap-1.5 py-1.5 px-2.5 rounded-lg text-[11px] font-bold uppercase tracking-[0.05em] bg-[#b9d72b] text-[#111f16] transition-all cursor-pointer'
-                        : 'font-display inline-flex items-center gap-1.5 py-1.5 px-2.5 rounded-lg text-[11px] font-bold uppercase tracking-[0.05em] text-white/70 hover:text-white transition-all cursor-pointer'
-                    }
+                  <RefreshCw className={`w-3.5 h-3.5 ${isRefreshing ? 'animate-spin text-[#b9d72b]' : ''}`} />
+                  <span className="hidden sm:inline">Refrescar</span>
+                </button>
+
+                {/* Interruptor Recuadros / Listado (solo PC >= 1024px) */}
+                {isDesktop && (
+                  <div
+                    role="group"
+                    aria-label="Formato de vista de reservas"
+                    className="inline-flex items-center gap-1 bg-[#1d3226] p-1 rounded-xl border border-white/10"
                   >
-                    <LayoutGrid className="w-3.5 h-3.5" />
-                    <span>Recuadros</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setViewMode('list')
-                      setCurrentPage(1)
-                    }}
-                    aria-pressed={viewMode === 'list'}
-                    className={
-                      viewMode === 'list'
-                        ? 'font-display inline-flex items-center gap-1.5 py-1.5 px-2.5 rounded-lg text-[11px] font-bold uppercase tracking-[0.05em] bg-[#b9d72b] text-[#111f16] transition-all cursor-pointer'
-                        : 'font-display inline-flex items-center gap-1.5 py-1.5 px-2.5 rounded-lg text-[11px] font-bold uppercase tracking-[0.05em] text-white/70 hover:text-white transition-all cursor-pointer'
-                    }
-                  >
-                    <List className="w-3.5 h-3.5" />
-                    <span>Listado</span>
-                  </button>
-                </div>
-              )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setViewMode('grid')
+                        setCurrentPage(1)
+                      }}
+                      aria-pressed={viewMode === 'grid'}
+                      className={
+                        viewMode === 'grid'
+                          ? 'font-display inline-flex items-center gap-1.5 py-1.5 px-2.5 rounded-lg text-[11px] font-bold uppercase tracking-[0.05em] bg-[#b9d72b] text-[#111f16] transition-all cursor-pointer'
+                          : 'font-display inline-flex items-center gap-1.5 py-1.5 px-2.5 rounded-lg text-[11px] font-bold uppercase tracking-[0.05em] text-white/70 hover:text-white transition-all cursor-pointer'
+                      }
+                    >
+                      <LayoutGrid className="w-3.5 h-3.5" />
+                      <span>Recuadros</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setViewMode('list')
+                        setCurrentPage(1)
+                      }}
+                      aria-pressed={viewMode === 'list'}
+                      className={
+                        viewMode === 'list'
+                          ? 'font-display inline-flex items-center gap-1.5 py-1.5 px-2.5 rounded-lg text-[11px] font-bold uppercase tracking-[0.05em] bg-[#b9d72b] text-[#111f16] transition-all cursor-pointer'
+                          : 'font-display inline-flex items-center gap-1.5 py-1.5 px-2.5 rounded-lg text-[11px] font-bold uppercase tracking-[0.05em] text-white/70 hover:text-white transition-all cursor-pointer'
+                      }
+                    >
+                      <List className="w-3.5 h-3.5" />
+                      <span>Listado</span>
+                    </button>
+                  </div>
+                )}
+              </div>
             </div>
 
             <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
@@ -893,7 +1054,12 @@ export default function App() {
             </div>
 
             <div>
-              {filteredReservations.length === 0 ? (
+              {isInitialLoading ? (
+                <div className="py-10 flex items-center justify-center gap-2.5 rounded-2xl bg-[#1d3226]/70 border border-dashed border-white/15">
+                  <Loader2 className="w-4 h-4 text-[#b9d72b] animate-spin" />
+                  <p className="text-xs font-semibold text-white/75">Cargando...</p>
+                </div>
+              ) : filteredReservations.length === 0 ? (
                 <div className="py-8 text-center rounded-2xl bg-[#1d3226]/70 border border-dashed border-white/15">
                   <p className="text-xs font-medium text-white/60">
                     No hay reservas en esta categoría.
@@ -909,7 +1075,7 @@ export default function App() {
                           <th className="py-2.5 px-3">Artículos</th>
                           <th className="py-2.5 px-3 w-[170px] xl:w-[200px]">Usuario / Grupo</th>
                           <th className="py-2.5 px-3 w-[155px] xl:w-[185px]">Encargado</th>
-                          <th className="py-2.5 px-3 w-[145px]">Horario</th>
+                          <th className="py-2.5 px-3 w-[170px]">Fecha / Horario</th>
                           <th className="py-2.5 pl-3 pr-4 text-right w-[190px]">Acciones</th>
                         </tr>
                       </thead>
@@ -919,6 +1085,10 @@ export default function App() {
                           const resManager = (group.owner || '').trim()
                           const resUserGroup = (group.user || '').trim()
                           const isGroupBusy = Boolean(busyGroupIds[group.groupId])
+                          const { dateLabel, timeLabel } = formatSchedule(
+                            group.startTime,
+                            group.endTime
+                          )
 
                           return (
                             <tr
@@ -981,12 +1151,20 @@ export default function App() {
                                 )}
                               </td>
 
-                              {/* Horario */}
+                              {/* Fecha / Horario */}
                               <td className="py-2 px-3 align-middle whitespace-nowrap">
-                                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-white/95 tabular-nums">
-                                  <Clock className="w-3.5 h-3.5 text-[#b9d72b] shrink-0" />
-                                  {group.startTime} – {group.endTime} hrs
-                                </span>
+                                <div className="flex flex-col gap-0.5">
+                                  {dateLabel && (
+                                    <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-white/75 tabular-nums">
+                                      <Calendar className="w-3 h-3 text-[#b9d72b] shrink-0" />
+                                      {dateLabel}
+                                    </span>
+                                  )}
+                                  <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-white/95 tabular-nums">
+                                    <Clock className="w-3.5 h-3.5 text-[#b9d72b] shrink-0" />
+                                    {timeLabel}
+                                  </span>
+                                </div>
                               </td>
 
                               {/* Acciones */}
@@ -1000,7 +1178,7 @@ export default function App() {
                                       className="font-display inline-flex items-center justify-center gap-1 py-1.5 px-2.5 rounded-lg bg-[#4fb3d9]/20 hover:bg-[#4fb3d9]/30 border border-[#4fb3d9]/45 text-[#4fb3d9] text-[10px] font-bold uppercase tracking-[0.05em] transition-all active:scale-[0.98] cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
                                     >
                                       <Play className="w-3 h-3" />
-                                      <span>{isGroupBusy ? 'Procesando...' : 'En uso'}</span>
+                                      <span>{isGroupBusy ? 'Cargando...' : 'En uso'}</span>
                                     </button>
                                   )}
                                   <button
@@ -1010,7 +1188,7 @@ export default function App() {
                                     className="font-display inline-flex items-center justify-center gap-1 py-1.5 px-2.5 rounded-lg bg-[#8fd14f]/20 hover:bg-[#8fd14f]/30 border border-[#8fd14f]/45 text-[#8fd14f] text-[10px] font-bold uppercase tracking-[0.05em] transition-all active:scale-[0.98] cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
                                   >
                                     <CheckCircle2 className="w-3 h-3" />
-                                    <span>{isGroupBusy ? 'Procesando...' : 'Devolver'}</span>
+                                    <span>{isGroupBusy ? 'Cargando...' : 'Devolver'}</span>
                                   </button>
                                 </div>
                               </td>
@@ -1029,6 +1207,10 @@ export default function App() {
                     const resManager = (group.owner || '').trim()
                     const resUserGroup = (group.user || '').trim()
                     const isGroupBusy = Boolean(busyGroupIds[group.groupId])
+                    const { dateLabel, timeLabel } = formatSchedule(
+                      group.startTime,
+                      group.endTime
+                    )
 
                     return (
                       <article
@@ -1101,10 +1283,19 @@ export default function App() {
                         </div>
 
                         <div className="mt-auto pt-2 space-y-3">
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-[#264032] border border-white/15 text-xs font-semibold text-white tabular-nums">
-                              <Clock className="w-3.5 h-3.5 text-[#b9d72b]" />
-                              {group.startTime} – {group.endTime} hrs
+                          <div className="inline-flex flex-wrap items-center gap-x-2.5 gap-y-1 px-2.5 py-1.5 rounded-xl bg-[#264032] border border-white/15 text-xs font-semibold text-white tabular-nums w-fit">
+                            {dateLabel && (
+                              <>
+                                <span className="inline-flex items-center gap-1.5 text-white/90">
+                                  <Calendar className="w-3.5 h-3.5 text-[#b9d72b] shrink-0" />
+                                  {dateLabel}
+                                </span>
+                                <span className="h-3.5 w-px bg-white/20" aria-hidden="true" />
+                              </>
+                            )}
+                            <span className="inline-flex items-center gap-1.5 text-white">
+                              <Clock className="w-3.5 h-3.5 text-[#b9d72b] shrink-0" />
+                              {timeLabel}
                             </span>
                           </div>
 
@@ -1117,7 +1308,7 @@ export default function App() {
                                 className="font-display inline-flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl bg-[#4fb3d9]/20 hover:bg-[#4fb3d9]/30 border border-[#4fb3d9]/45 text-[#4fb3d9] text-[11px] font-bold uppercase tracking-[0.05em] transition-all active:scale-[0.98] cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
                               >
                                 <Play className="w-3.5 h-3.5" />
-                                <span>{isGroupBusy ? 'Procesando...' : 'En uso'}</span>
+                                <span>{isGroupBusy ? 'Cargando...' : 'En uso'}</span>
                               </button>
                             )}
                             <button
@@ -1127,7 +1318,7 @@ export default function App() {
                               className="font-display inline-flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl bg-[#8fd14f]/20 hover:bg-[#8fd14f]/30 border border-[#8fd14f]/45 text-[#8fd14f] text-[11px] font-bold uppercase tracking-[0.05em] transition-all active:scale-[0.98] cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
                             >
                               <CheckCircle2 className="w-3.5 h-3.5" />
-                              <span>{isGroupBusy ? 'Procesando...' : 'Devolver'}</span>
+                              <span>{isGroupBusy ? 'Cargando...' : 'Devolver'}</span>
                             </button>
                           </div>
                         </div>
@@ -1139,7 +1330,7 @@ export default function App() {
             </div>
 
             {/* Paginación */}
-            {filteredReservations.length > itemsPerPage && (
+            {!isInitialLoading && filteredReservations.length > itemsPerPage && (
               <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-white/10">
                 <span className="text-[11px] font-medium text-white/65 tabular-nums">
                   Página <strong className="text-white">{safePage}</strong> de{' '}
@@ -1191,16 +1382,29 @@ export default function App() {
         </div>
       </main>
 
-      {/* Toast */}
-      {toast && (
-        <div className="fixed inset-x-0 bottom-5 z-50 pointer-events-none flex justify-center px-4">
-          <div
-            key={toast.id}
-            className={`animate-toast pointer-events-auto inline-flex items-center justify-center gap-2 max-w-full sm:max-w-xl px-4 py-2.5 rounded-2xl sm:rounded-full text-xs sm:text-sm font-semibold text-center shadow-xl shadow-black/40 ${toastStyles[toast.type]}`}
-          >
-            {renderToastIcon(toast.type)}
-            <span className="break-words">{toast.message}</span>
-          </div>
+      {/* Indicador de carga o Toast centrado */}
+      {(loadingMessage || toast) && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed bottom-5 left-0 right-0 w-full z-50 pointer-events-none flex justify-center px-4"
+        >
+          {loadingMessage ? (
+            <div className="pointer-events-auto inline-flex items-center justify-center gap-2 max-w-[calc(100vw-2rem)] sm:max-w-xl px-4 py-2.5 rounded-2xl sm:rounded-full text-xs sm:text-sm font-semibold text-center shadow-xl shadow-black/40 bg-[#1d3226] border border-[#b9d72b]/45 text-[#b9d72b]">
+              <Loader2 className="w-4 h-4 shrink-0 animate-spin" />
+              <span>{loadingMessage}</span>
+            </div>
+          ) : (
+            toast && (
+              <div
+                key={toast.id}
+                className={`pointer-events-auto inline-flex items-center justify-center gap-2 max-w-[calc(100vw-2rem)] sm:max-w-xl px-4 py-2.5 rounded-2xl sm:rounded-full text-xs sm:text-sm font-semibold text-center shadow-xl shadow-black/40 ${toastStyles[toast.type]}`}
+              >
+                {renderToastIcon(toast.type)}
+                <span className="break-words">{toast.message}</span>
+              </div>
+            )
+          )}
         </div>
       )}
     </div>
