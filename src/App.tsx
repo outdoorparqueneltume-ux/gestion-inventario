@@ -344,7 +344,6 @@ export default function App() {
   }
 
   // Agrupa en una sola tarjeta las reservas hechas juntas usando los datos de Google Sheets
-  // (funciona igual en PC y en cualquier dispositivo móvil sin depender de localStorage)
   const groupedReservations: ReservationGroup[] = (() => {
     const groups: ReservationGroup[] = []
     const byKey = new Map<string, ReservationGroup>()
@@ -1194,13 +1193,13 @@ export default function App() {
 
       {/* Toast */}
       {toast && (
-        <div className="fixed bottom-5 left-1/2 -translate-x-1/2 z-50 pointer-events-none flex flex-col items-center w-full px-4">
+        <div className="fixed inset-x-0 bottom-5 z-50 pointer-events-none flex justify-center px-4">
           <div
             key={toast.id}
-            className={`animate-toast pointer-events-auto inline-flex items-center gap-2 px-4 py-2.5 rounded-full text-xs sm:text-sm font-semibold shadow-xl shadow-black/40 ${toastStyles[toast.type]}`}
+            className={`animate-toast pointer-events-auto inline-flex items-center justify-center gap-2 max-w-full sm:max-w-xl px-4 py-2.5 rounded-2xl sm:rounded-full text-xs sm:text-sm font-semibold text-center shadow-xl shadow-black/40 ${toastStyles[toast.type]}`}
           >
             {renderToastIcon(toast.type)}
-            <span>{toast.message}</span>
+            <span className="break-words">{toast.message}</span>
           </div>
         </div>
       )}
